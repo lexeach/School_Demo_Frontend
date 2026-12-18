@@ -209,6 +209,32 @@ export default function R3FactorDialog({
     );
   }, [allFactors, localResults]);
 
+  // Dashboard progress intentionally records ONLY the immediate (first-level)
+  // Primary Factors belonging to the root Secondary Factor. Recursive children
+  // are excluded, even when they have their own verification results.
+  useEffect(() => {
+    if (!paperId || !questionNumber || !Array.isArray(data?.factors)) return;
+    try {
+      const firstLevelFactors = data.factors as Factor[];
+      const verifiedFactorIds = firstLevelFactors
+        .filter((factor) => getStatus(factor) === "Verified")
+        .map((factor) => factor.factorId);
+      const cacheKey = `exowa:r3-first-level:${paperId}`;
+      const existing = JSON.parse(localStorage.getItem(cacheKey) || "{}");
+      existing[String(questionNumber)] = {
+        total: firstLevelFactors.length,
+        verifiedFactorIds,
+        updatedAt: Date.now(),
+      };
+      localStorage.setItem(cacheKey, JSON.stringify(existing));
+      window.dispatchEvent(new CustomEvent("exowa:r3-first-level-progress-updated", {
+        detail: { paperId, questionNumber },
+      }));
+    } catch (cacheError) {
+      console.warn("Unable to cache first-level R3 progress:", cacheError);
+    }
+  }, [paperId, questionNumber, data?.factors, localResults]);
+
 
   // A student may open a factor only after every factor before it at the
   // current level has passed verification. Each deeper level has its own sequence.
