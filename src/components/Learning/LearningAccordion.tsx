@@ -8,7 +8,7 @@ import {
 import UIButton from "@/UI/Elements/Button";
 import { useState } from "react";
 import { useGenerateR3FactorMutation } from "@/service/learningVerification";
-import { BookOpen, Network } from "lucide-react";
+import { BookOpen, Network, CheckCircle2 } from "lucide-react";
 import R3FactorDialog from "@/components/L3_R3FactorDialog";
 
 import ExplanationSection
@@ -130,6 +130,18 @@ const [r3Open, setR3Open] = useState(false);
 const [r3Data, setR3Data] = useState<any>(null);
 const [r3Error, setR3Error] = useState("");
 const [generateR3, { isLoading: r3Loading }] = useGenerateR3FactorMutation();
+
+// Learning-page badge is intentionally based ONLY on the original/front-line
+// Primary Factors. Deeper descendants remain part of the Explorer workflow and
+// must not change the main R3 button status.
+const frontLineFactors = Array.isArray(r3Data?.factors) ? r3Data.factors : [];
+const isR3FrontLineVerified = frontLineFactors.length > 0 && frontLineFactors.every((factor: any) => {
+    const history = Array.isArray(factor?.attemptHistory) ? factor.attemptHistory : [];
+    return factor?.ownVerified === true ||
+        (Number(factor?.score) === 3 && Number(factor?.totalQuestions) === 3) ||
+        Number(factor?.bestScore) === 3 ||
+        history.some((attempt: any) => Number(attempt?.score) === 3 && Number(attempt?.totalQuestions ?? 3) === 3);
+});
 
 // Trigger generation directly from the student's button click. This avoids
 // relying on a dialog lifecycle effect to start the API request.
@@ -467,11 +479,12 @@ Please wait...
 
         <UIButton
           variant="secondary"
-          className="w-full md:w-auto"
+          className={`w-full md:w-auto ${isR3FrontLineVerified ? "!bg-emerald-600 !text-white hover:!bg-emerald-700" : ""}`}
           onClick={handleOpenR3}
           disabled={r3Loading}
         >
-          <Network size={16} className="mr-2" /> {r3Loading ? "Analysing..." : "R3 Factor"}
+          {isR3FrontLineVerified ? <CheckCircle2 size={16} className="mr-2" /> : <Network size={16} className="mr-2" />}
+          {r3Loading ? "Analysing..." : isR3FrontLineVerified ? "R3 Factor · Verified" : "R3 Factor"}
         </UIButton>
 
     </div>
