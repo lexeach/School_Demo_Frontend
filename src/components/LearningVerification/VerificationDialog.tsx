@@ -23,6 +23,7 @@ interface VerificationDialogProps {
   paperId: string;
   questionNumber: number;
   onCompleted?: () => void;
+  onAttemptSubmitted?: (score: number, totalQuestions: number) => void;
 }
 
 const VerificationDialog = ({
@@ -31,6 +32,7 @@ const VerificationDialog = ({
   paperId,
   questionNumber,
   onCompleted,
+  onAttemptSubmitted,
 }: VerificationDialogProps) => {
   /**
    * APIs
@@ -273,6 +275,12 @@ const VerificationDialog = ({
       setResult(data);
 
       setShowResult(true);
+
+      // Count only completed submissions, not merely opening the I Learnt dialog.
+      onAttemptSubmitted?.(
+        Number(data.score ?? 0),
+        Number(data.totalQuestions ?? questions.length)
+      );
 
       if (data.status === "Completed") {
 

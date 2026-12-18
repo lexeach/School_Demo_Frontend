@@ -87,6 +87,52 @@ useState<VerificationQuestionState | null>(null);
 const [completedQuestions, setCompletedQuestions] =
   useState<CompletedQuestions>({});
 
+// Number of submitted I Learnt attempts that did not achieve 3/3,
+// stored per paper/question so the count survives a page refresh.
+interface FailedVerificationAttempts {
+  [key: number]: number;
+}
+const [failedVerificationAttempts, setFailedVerificationAttempts] =
+  useState<FailedVerificationAttempts>(() => {
+    try {
+      const saved = localStorage.getItem(`r3-failed-attempts-${id}`);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+useEffect(() => {
+  try {
+    const saved = localStorage.getItem(`r3-failed-attempts-${id}`);
+    setFailedVerificationAttempts(saved ? JSON.parse(saved) : {});
+  } catch {
+    setFailedVerificationAttempts({});
+  }
+}, [id]);
+
+const handleVerificationAttemptSubmitted = (
+  questionNumber: number,
+  score: number,
+  totalQuestions: number
+) => {
+  // Only a 3-question attempt scoring below 3/3 is considered failed.
+  if (Number(totalQuestions) !== 3 || Number(score) >= 3) return;
+
+  setFailedVerificationAttempts((previous) => {
+    const updated = {
+      ...previous,
+      [questionNumber]: (previous[questionNumber] || 0) + 1,
+    };
+    try {
+      localStorage.setItem(`r3-failed-attempts-${id}`, JSON.stringify(updated));
+    } catch (error) {
+      console.warn("Unable to save R3 visibility attempt count:", error);
+    }
+    return updated;
+  });
+};
+
 //====================================================
 // Browser Learning Resources
 //====================================================
@@ -1103,6 +1149,8 @@ if (SHOW_VIDEO && videos.length > 0) {
 
     completedQuestions={completedQuestions}
 
+    failedVerificationAttempts={failedVerificationAttempts[question.questionNumber] || 0}
+
     verificationOpen={verificationOpen}
 
     setVerificationQuestion={setVerificationQuestion}
@@ -1148,6 +1196,13 @@ if (SHOW_VIDEO && videos.length > 0) {
         }}
         paperId={id as string}
         questionNumber={verificationQuestion.questionNumber}
+        onAttemptSubmitted={(score, totalQuestions) =>
+          handleVerificationAttemptSubmitted(
+            verificationQuestion.questionNumber,
+            score,
+            totalQuestions
+          )
+        }
         onCompleted={() => {
           setCompletedQuestions((prev) => ({
             ...prev,

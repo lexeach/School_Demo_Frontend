@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { useGenerateR3FactorMutation } from "@/service/learningVerification";
 import { BookOpen, CheckCircle2, Network } from "lucide-react";
 import R3FactorDialog from "@/components/L3_R3FactorDialog";
+import { REQUIRE_TWO_FAILED_VERIFICATION_ATTEMPTS } from "@/config/r3ButtonVisibility";
 
 import ExplanationSection
 from "./ExplanationSection";
@@ -65,6 +66,8 @@ interface Props {
 
     completedQuestions:any;
 
+    failedVerificationAttempts?: number;
+
     setVerificationOpen:any;
 
     setVerificationQuestion:any;
@@ -116,6 +119,8 @@ export default function LearningAccordion({
     explanationLoading,
 
     completedQuestions,
+
+    failedVerificationAttempts = 0,
 
     setVerificationOpen,
     
@@ -233,6 +238,12 @@ const handleR3Expanded = (factorId: string, children: any[], terminal = false) =
         return { ...previous, factors: mergeChildren(previous.factors || []) };
     });
 };
+
+// When enabled, require two submitted failed 3-question attempts.
+// Turning the switch off restores the previous always-visible behavior.
+const showR3Button =
+    !REQUIRE_TWO_FAILED_VERIFICATION_ATTEMPTS ||
+    failedVerificationAttempts >= 2;
 
 return(
 
@@ -505,15 +516,17 @@ Please wait...
           I Learnt
         </UIButton>
 
-        <UIButton
-          variant="secondary"
-          className={`w-full md:w-auto ${r3Verified ? "!bg-green-100 !text-green-800 !border !border-green-300 hover:!bg-green-200" : ""}`}
-          onClick={handleOpenR3}
-          disabled={r3Loading}
-        >
-          {r3Verified ? <CheckCircle2 size={16} className="mr-2 text-green-700" /> : <Network size={16} className="mr-2" />}
-          {r3Loading ? "Analysing..." : r3Verified ? "R3 Factor · Verified" : "R3 Factor"}
-        </UIButton>
+        {showR3Button && (
+          <UIButton
+            variant="secondary"
+            className={`w-full md:w-auto ${r3Verified ? "!bg-green-100 !text-green-800 !border !border-green-300 hover:!bg-green-200" : ""}`}
+            onClick={handleOpenR3}
+            disabled={r3Loading}
+          >
+            {r3Verified ? <CheckCircle2 size={16} className="mr-2 text-green-700" /> : <Network size={16} className="mr-2" />}
+            {r3Loading ? "Analysing..." : r3Verified ? "R3 Factor · Verified" : "R3 Factor"}
+          </UIButton>
+        )}
 
     </div>
 
