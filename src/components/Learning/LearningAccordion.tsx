@@ -6,9 +6,9 @@ import {
 } from "@/components/ui/accordion";
 
 import UIButton from "@/UI/Elements/Button";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useGenerateR3FactorMutation } from "@/service/learningVerification";
-import { BookOpen, Network, CheckCircle2 } from "lucide-react";
+import { BookOpen, CheckCircle2, Network } from "lucide-react";
 import R3FactorDialog from "@/components/L3_R3FactorDialog";
 
 import ExplanationSection
@@ -130,18 +130,46 @@ const [r3Open, setR3Open] = useState(false);
 const [r3Data, setR3Data] = useState<any>(null);
 const [r3Error, setR3Error] = useState("");
 const [generateR3, { isLoading: r3Loading }] = useGenerateR3FactorMutation();
+const [loadSavedR3] = useGenerateR3FactorMutation();
 
-// Learning-page badge is intentionally based ONLY on the original/front-line
-// Primary Factors. Deeper descendants remain part of the Explorer workflow and
-// must not change the main R3 button status.
-const frontLineFactors = Array.isArray(r3Data?.factors) ? r3Data.factors : [];
-const isR3FrontLineVerified = frontLineFactors.length > 0 && frontLineFactors.every((factor: any) => {
+// Only the original/front-line Primary Factors determine the Learning Page button.
+const isFrontlineFactorVerified = (factor: any): boolean => {
+    const total = Number(factor?.totalQuestions ?? 3);
+    const score = Number(factor?.score ?? 0);
     const history = Array.isArray(factor?.attemptHistory) ? factor.attemptHistory : [];
+    const latestAttempt = history.length ? history[history.length - 1] : null;
     return factor?.ownVerified === true ||
-        (Number(factor?.score) === 3 && Number(factor?.totalQuestions) === 3) ||
-        Number(factor?.bestScore) === 3 ||
-        history.some((attempt: any) => Number(attempt?.score) === 3 && Number(attempt?.totalQuestions ?? 3) === 3);
-});
+        (total === 3 && score === 3) ||
+        (Number(latestAttempt?.score) === 3 && Number(latestAttempt?.totalQuestions ?? 3) === 3);
+};
+
+const r3Verified = (() => {
+    const frontline = Array.isArray(r3Data?.factors) ? r3Data.factors : [];
+    return frontline.length > 0 && frontline.every(isFrontlineFactorVerified);
+})();
+
+// Load saved R3 progress when the Learning Page/question opens, rather than
+// waiting for the learner to open and close the R3 dashboard.
+useEffect(() => {
+    const currentPaperId = String(paperId || "").trim();
+    const currentQuestionNumber = Number(question?.questionNumber);
+    if (!currentPaperId || !Number.isInteger(currentQuestionNumber) || currentQuestionNumber < 1) {
+        setR3Data(null);
+        return;
+    }
+    let cancelled = false;
+    loadSavedR3({
+        paperId: currentPaperId,
+        questionId: String(currentQuestionNumber),
+        questionNumber: currentQuestionNumber,
+    }).unwrap().then((response: any) => {
+        if (!cancelled) setR3Data(response?.data || response);
+    }).catch((err: any) => {
+        // Keep the Learning Page usable if no R3 structure exists yet.
+        console.debug("Saved R3 status is not available yet:", err);
+    });
+    return () => { cancelled = true; };
+}, [paperId, question?.questionNumber, loadSavedR3]);
 
 // Trigger generation directly from the student's button click. This avoids
 // relying on a dialog lifecycle effect to start the API request.
@@ -479,12 +507,12 @@ Please wait...
 
         <UIButton
           variant="secondary"
-          className={`w-full md:w-auto ${isR3FrontLineVerified ? "!bg-emerald-600 !text-white hover:!bg-emerald-700" : ""}`}
+          className={`w-full md:w-auto ${r3Verified ? "!bg-green-100 !text-green-800 !border !border-green-300 hover:!bg-green-200" : ""}`}
           onClick={handleOpenR3}
           disabled={r3Loading}
         >
-          {isR3FrontLineVerified ? <CheckCircle2 size={16} className="mr-2" /> : <Network size={16} className="mr-2" />}
-          {r3Loading ? "Analysing..." : isR3FrontLineVerified ? "R3 Factor · Verified" : "R3 Factor"}
+          {r3Verified ? <CheckCircle2 size={16} className="mr-2 text-green-700" /> : <Network size={16} className="mr-2" />}
+          {r3Loading ? "Analysing..." : r3Verified ? "R3 Factor · Verified" : "R3 Factor"}
         </UIButton>
 
     </div>
