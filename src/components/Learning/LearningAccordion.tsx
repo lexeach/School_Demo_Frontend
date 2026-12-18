@@ -513,7 +513,7 @@ Please wait...
             setVerificationOpen(true);
           }}
         >
-          I Learnt
+          Check Understanding
         </UIButton>
 
         {showR3Button && (
