@@ -288,17 +288,18 @@ export default function R3FactorDialog({
       setAnswers((previous) => ({ ...previous, [factor.factorId]: [] }));
       setActiveTab("verification");
 
-      // Re-read the already-saved R3 tree immediately after submission. This
-      // recalculates parent effectiveVerified from its children and unlocks the
-      // next sibling in the same open workspace, without closing/reopening it.
-      // Keep the result modal available even if the progress refresh fails.
-      try {
-        await onProgressUpdated?.();
-      } catch (refreshError) {
-        console.error("R3 progress refresh failed after verification:", refreshError);
-      }
-
+      // Show the result immediately after the verification API responds.
+      // Do not wait for the R3 tree refresh: the refresh can take a few seconds
+      // and previously exposed the workspace/dashboard before the result modal.
+      // Refresh the saved tree in the background while the result modal remains
+      // on top. This recalculates parent effectiveVerified and unlocks the next
+      // sibling without a page refresh or a visible dashboard flash.
       setResultPopup({ score, totalQuestions, factorId: factor.factorId, navigationIds: [...navigationIds] });
+      if (onProgressUpdated) {
+        void onProgressUpdated().catch((refreshError) => {
+          console.error("R3 progress refresh failed after verification:", refreshError);
+        });
+      }
     } catch (e: any) {
       setError(e?.data?.message || "Verification submission failed.");
     } finally {
