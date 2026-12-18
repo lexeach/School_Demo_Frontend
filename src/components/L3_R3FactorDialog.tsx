@@ -421,10 +421,31 @@ export default function R3FactorDialog({
 
   const closeResultPopup = () => {
     if (resultPopup) {
-      // Restore the verification context captured at submit time. This protects
-      // nested R3 levels from stale parent/child selection after the modal closes.
+      // Restore the exact level where the attempt was completed. On a pass,
+      // automatically focus the next unfinished sibling only after the learner
+      // closes the result popup. On a failed attempt, keep the same factor active.
+      const resultNavigationPath = resultPopup.navigationIds
+        .map((id) => allFactors.find((factor) => factor.factorId === id))
+        .filter(Boolean) as Factor[];
+      const resultParent = resultNavigationPath[resultNavigationPath.length - 1] || null;
+      const resultLevelFactors = resultParent
+        ? (resultParent.children || [])
+        : (data?.factors || []);
+      const currentIndex = resultLevelFactors.findIndex(
+        (factor) => factor.factorId === resultPopup.factorId,
+      );
+      const passed = resultPopup.totalQuestions > 0 &&
+        resultPopup.score === resultPopup.totalQuestions;
+
       setNavigationIds(resultPopup.navigationIds);
-      setSelectedFactorId(resultPopup.factorId);
+      if (passed && currentIndex >= 0) {
+        const nextFactor = resultLevelFactors
+          .slice(currentIndex + 1)
+          .find((factor) => getStatus(factor) !== "Verified");
+        setSelectedFactorId(nextFactor?.factorId ?? null);
+      } else {
+        setSelectedFactorId(resultPopup.factorId);
+      }
       setCurrentVerificationQuestion(0);
       setActiveTab("verification");
     }
