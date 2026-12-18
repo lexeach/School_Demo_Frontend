@@ -8,6 +8,85 @@ import { useGetPaperListQuery } from "@/service/paper";
 import { Plus, PlusIcon, ScanEye } from "lucide-react";
 import UIButton from "@/UI/Elements/Button";
 import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useLazyGetLearningVerificationQuery } from "@/service/learningVerification";
+
+
+
+/**
+ * Shows R3 learning-verification progress for the questions the student
+ * answered incorrectly. Correct and skipped questions are excluded.
+ */
+const PaperR3ProgressStatus = ({ paper }: { paper: any }) => {
+  const [getVerificationStatus] = useLazyGetLearningVerificationQuery();
+  const [verifiedQuestions, setVerifiedQuestions] = useState(0);
+  const [checking, setChecking] = useState(false);
+
+  const wrongQuestionNumbers = useMemo(() => {
+    const questions = Array.isArray(paper?.questions) ? paper.questions : [];
+    const answers = Array.isArray(paper?.answers) ? paper.answers : [];
+    const wrong = answers.filter((answer: any) => {
+      if (!answer || answer.option === "E") return false;
+      const question = questions.find(
+        (item: any) => Number(item.questionNumber) === Number(answer.questionNumber)
+      );
+      return Boolean(question) && question.correctAnswer !== answer.option;
+    });
+    return [...new Set(wrong.map((answer: any) => Number(answer.questionNumber)))];
+  }, [paper?.questions, paper?.answers]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadProgress = async () => {
+      if (!paper?._id || wrongQuestionNumbers.length === 0) {
+        setVerifiedQuestions(0);
+        setChecking(false);
+        return;
+      }
+
+      setChecking(true);
+      let verified = 0;
+      // Keep requests sequential to avoid flooding the verification API.
+      for (const questionNumber of wrongQuestionNumbers) {
+        if (cancelled) return;
+        try {
+          const response: any = await getVerificationStatus({
+            paperId: paper._id,
+            questionNumber,
+          }).unwrap();
+          if (response?.data?.status === "Completed" || response?.status === "Completed") {
+            verified += 1;
+          }
+        } catch {
+          // A missing verification record means this question is not verified yet.
+        }
+        if (!cancelled) setVerifiedQuestions(verified);
+      }
+      if (!cancelled) setChecking(false);
+    };
+
+    loadProgress();
+    return () => { cancelled = true; };
+  }, [paper?._id, wrongQuestionNumbers, getVerificationStatus]);
+
+  const total = wrongQuestionNumbers.length;
+  const verified = Math.min(verifiedQuestions, total);
+  const percentage = total === 0 ? 100 : Math.round((verified / total) * 100);
+  const statusText = total === 0 ? "No errors" : `${verified}/${total} Verified`;
+
+  return (
+    <span
+      title={`${verified} of ${total} incorrectly answered questions verified${checking ? " · Updating" : ""}`}
+      aria-label={`${percentage}% R3 verification progress: ${statusText}`}
+      className="inline-flex min-w-[92px] justify-center rounded px-2 py-1 text-xs font-semibold text-white shadow-sm transition-colors"
+      style={{
+        background: `linear-gradient(to right, #16a34a 0%, #16a34a ${percentage}%, #ef4444 ${percentage}%, #ef4444 100%)`,
+      }}
+    >
+      {total === 0 ? "No errors" : statusText}
+    </span>
+  );
+};
 
 const Papers = () => {
   const dispatch = useDispatch();
@@ -65,53 +144,7 @@ const Papers = () => {
    {
   header: "Status",
   accessor: "paperStatus",
-  cell: (info) => {
-    const paper = info.row.original;
-
-    const questions = paper.questions || [];
-    const answers = paper.answers || [];
-
-    const totalMarks = questions.length;
-
-    const obtainedMarks = answers.reduce((score, answer) => {
-      const question = questions.find(
-        (q) => q.questionNumber === answer.questionNumber
-      );
-
-      if (answer.option === "E") {
-        return score;
-      }
-
-      if (question?.correctAnswer === answer.option) {
-        return score + 1;
-      }
-
-      return score - 2;
-    }, 0);
-
-    const percentage =
-      totalMarks > 0
-        ? Math.max(0, (obtainedMarks / totalMarks) * 100)
-        : 0;
-
-    // ✅ Auto Complete if 100% score
-    const status =
-      percentage === 100
-        ? "Completed"
-        : paper.paperStatus || "Pending";
-
-    return (
-      <span
-        className={`px-2 py-1 rounded text-white text-xs font-semibold ${
-          status === "Completed"
-            ? "bg-green-600"
-            : "bg-red-500"
-        }`}
-      >
-        {status}
-      </span>
-    );
-  },
+  cell: (info) => <PaperR3ProgressStatus paper={info.row.original} />,
 },
     {
       header: "OTP",
