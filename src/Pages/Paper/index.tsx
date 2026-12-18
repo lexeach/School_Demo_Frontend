@@ -19,8 +19,6 @@ import { useLazyGetLearningVerificationQuery } from "@/service/learningVerificat
  */
 const PaperR3ProgressStatus = ({ paper }: { paper: any }) => {
   const [getVerificationStatus] = useLazyGetLearningVerificationQuery();
-  const [verifiedQuestions, setVerifiedQuestions] = useState(0);
-  const [checking, setChecking] = useState(false);
 
   const wrongQuestionNumbers = useMemo(() => {
     const questions = Array.isArray(paper?.questions) ? paper.questions : [];
@@ -35,8 +33,30 @@ const PaperR3ProgressStatus = ({ paper }: { paper: any }) => {
     return [...new Set(wrong.map((answer: any) => Number(answer.questionNumber)))];
   }, [paper?.questions, paper?.answers]);
 
+  const cacheKey = `exowa:r3-progress:${paper?._id || "unknown"}`;
+  const readCachedProgress = () => {
+    try {
+      const saved = localStorage.getItem(cacheKey);
+      if (!saved) return 0;
+      const parsed = JSON.parse(saved);
+      const cachedNumbers = Array.isArray(parsed?.verifiedQuestionNumbers)
+        ? parsed.verifiedQuestionNumbers.map(Number)
+        : [];
+      return cachedNumbers.filter((number: number) =>
+        wrongQuestionNumbers.includes(number)
+      ).length;
+    } catch {
+      return 0;
+    }
+  };
+
+  // Show the last known progress immediately, then refresh it from the server.
+  const [verifiedQuestions, setVerifiedQuestions] = useState(readCachedProgress);
+  const [checking, setChecking] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
+
     const loadProgress = async () => {
       if (!paper?._id || wrongQuestionNumbers.length === 0) {
         setVerifiedQuestions(0);
@@ -44,25 +64,56 @@ const PaperR3ProgressStatus = ({ paper }: { paper: any }) => {
         return;
       }
 
-      setChecking(true);
-      let verified = 0;
-      // Keep requests sequential to avoid flooding the verification API.
-      for (const questionNumber of wrongQuestionNumbers) {
-        if (cancelled) return;
-        try {
-          const response: any = await getVerificationStatus({
-            paperId: paper._id,
-            questionNumber,
-          }).unwrap();
-          if (response?.data?.status === "Completed" || response?.status === "Completed") {
-            verified += 1;
-          }
-        } catch {
-          // A missing verification record means this question is not verified yet.
-        }
-        if (!cancelled) setVerifiedQuestions(verified);
+      // Restore the correct paper's cached value if this table cell is reused.
+      try {
+        const saved = localStorage.getItem(cacheKey);
+        const cachedNumbers = saved
+          ? JSON.parse(saved)?.verifiedQuestionNumbers
+          : [];
+        const cachedCount = Array.isArray(cachedNumbers)
+          ? cachedNumbers.map(Number).filter((number: number) => wrongQuestionNumbers.includes(number)).length
+          : 0;
+        setVerifiedQuestions(cachedCount);
+      } catch {
+        setVerifiedQuestions(0);
       }
-      if (!cancelled) setChecking(false);
+
+      setChecking(true);
+
+      // Fetch all question statuses concurrently instead of waiting for each
+      // network request to finish before starting the next one.
+      const results = await Promise.allSettled(
+        wrongQuestionNumbers.map((questionNumber) =>
+          getVerificationStatus({ paperId: paper._id, questionNumber }).unwrap()
+        )
+      );
+
+      if (cancelled) return;
+
+      const verifiedNumbers = results.flatMap((result, index) => {
+        if (result.status !== "fulfilled") return [];
+        const response: any = result.value;
+        return response?.data?.status === "Completed" || response?.status === "Completed"
+          ? [wrongQuestionNumbers[index]]
+          : [];
+      });
+
+      // Keep the last known value if one or more requests failed; a network
+      // failure must not incorrectly turn a previously green segment red.
+      const allRequestsSucceeded = results.every((result) => result.status === "fulfilled");
+      if (allRequestsSucceeded) {
+        setVerifiedQuestions(verifiedNumbers.length);
+        try {
+          localStorage.setItem(
+            cacheKey,
+            JSON.stringify({ verifiedQuestionNumbers: verifiedNumbers, updatedAt: Date.now() })
+          );
+        } catch {
+          // Progress still works for this page view if browser storage is unavailable.
+        }
+      }
+
+      setChecking(false);
     };
 
     loadProgress();
@@ -76,7 +127,7 @@ const PaperR3ProgressStatus = ({ paper }: { paper: any }) => {
 
   return (
     <span
-      title={`${verified} of ${total} incorrectly answered questions verified${checking ? " · Updating" : ""}`}
+      title={`${verified} of ${total} incorrectly answered questions verified${checking ? " · Refreshing" : ""}`}
       aria-label={`${percentage}% R3 verification progress: ${statusText}`}
       className="inline-flex min-w-[92px] justify-center rounded px-2 py-1 text-xs font-semibold text-white shadow-sm transition-colors"
       style={{
