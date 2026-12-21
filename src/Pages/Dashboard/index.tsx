@@ -120,7 +120,7 @@ const Dashboard = () => {
   const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
   const [selectedChapter, setSelectedChapter] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [, setR3ProgressRevision] = useState(0);
+  const [r3ProgressRevision, setR3ProgressRevision] = useState(0);
 
   useEffect(() => {
     const refreshR3Progress = () => setR3ProgressRevision((value) => value + 1);
@@ -196,7 +196,7 @@ const Dashboard = () => {
         }).sort((a, b) => a.name.localeCompare(b.name)),
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [papers]);
+  }, [papers, r3ProgressRevision]);
 
   const overall = useMemo(() => {
     const metrics = papers.map(getPaperMetrics);
@@ -217,7 +217,7 @@ const Dashboard = () => {
       r3TotalFactors: r3FirstLevel.total,
       r3VerifiedFactors: r3FirstLevel.verified,
     };
-  }, [papers, subjects.length]);
+  }, [papers, subjects.length, r3ProgressRevision]);
 
   const activeSubject = subjects.find((subject) => subject.name === selectedSubject);
   const activeChapter = activeSubject?.chapters.find((chapter) => chapter.name === selectedChapter);
@@ -228,22 +228,26 @@ const Dashboard = () => {
     activeChapter.papers.forEach((paper: PaperRecord) => {
       const questions = safeArray(paper.questions);
       const answers = safeArray(paper.answers);
-      answers.forEach((answer: AnyRecord) => {
-        if (!answer || answer.option === "E") return;
-        const question = questions.find((item: AnyRecord) => Number(item.questionNumber) === Number(answer.questionNumber));
-        if (!question) return;
+      questions.forEach((question: AnyRecord) => {
         const topic = getQuestionTopic(question);
         if (!topic) return;
         const item = topicMap.get(topic) || { attempted: 0, correct: 0, wrong: 0 };
-        item.attempted += 1;
-        if (question.correctAnswer === answer.option) item.correct += 1;
-        else item.wrong += 1;
+        const answer = answers.find((entry: AnyRecord) => Number(entry?.questionNumber) === Number(question.questionNumber) && entry?.option !== "E");
+        if (answer) {
+          item.attempted += 1;
+          if (question.correctAnswer === answer.option) item.correct += 1;
+          else item.wrong += 1;
+        }
         topicMap.set(topic, item);
       });
     });
-    return [...topicMap.entries()].map(([name, item]) => ({
-      name, ...item, accuracy: item.attempted ? Math.round(item.correct / item.attempted * 100) : 0,
-    })).sort((a, b) => a.accuracy - b.accuracy);
+    return [...topicMap.entries()].map(([name, item]) => {
+      const accuracy = item.attempted ? Math.round(item.correct / item.attempted * 100) : 0;
+      return {
+        name, ...item, accuracy,
+        mastery: !item.attempted ? "Not tested" : accuracy >= 70 ? "Strong understanding" : accuracy >= 40 ? "More practice needed" : "Conceptual gap identified",
+      };
+    }).sort((a, b) => a.attempted === 0 ? -1 : b.attempted === 0 ? 1 : a.accuracy - b.accuracy);
   }, [activeSubject, activeChapter]);
 
   const recentTimeline = useMemo(() => [...papers]
@@ -260,6 +264,27 @@ const Dashboard = () => {
   const recommendedChapter = subjects.flatMap((subject) => subject.chapters.map((chapter) => ({ ...chapter, subjectName: subject.name })))
     .filter((chapter) => chapter.attempted > 0)
     .sort((a, b) => a.accuracy - b.accuracy)[0];
+
+  // Trend uses the five most recent completed paper records available to this account.
+  const learningTrend = useMemo(() => [...papers]
+    .filter((paper) => getPaperMetrics(paper).attempted > 0)
+    .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
+    .slice(-5)
+    .map((paper, index) => ({
+      id: paper._id || String(index),
+      label: paper.createdAt ? new Date(paper.createdAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : `Test ${index + 1}`,
+      accuracy: getPaperMetrics(paper).accuracy,
+      subject: textValue(paper.subject, "Subject"),
+    })), [papers]);
+
+  const r3PendingPaper = useMemo(() => [...papers]
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+    .find((paper) => {
+      const progress = getR3FirstLevelProgress(paper);
+      return progress.total > progress.verified;
+    }), [papers, r3ProgressRevision]);
+
+  const latestPaper = papers[0];
 
   const filteredSubjects = subjects.filter((subject) =>
     subject.name.toLowerCase().includes(search.toLowerCase())
@@ -327,13 +352,25 @@ const Dashboard = () => {
                   <MetricCard label="Overall Accuracy" value={`${overall.accuracy}%`} hint="Correct / attempted questions" icon={TrendingUp} />
                   <MetricCard label="R3 Verified" value={`${overall.r3VerifiedFactors}/${overall.r3TotalFactors}`} hint="First-level Primary Factors verified" icon={CheckCircle2} />
                 </div>
+                <section className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                    <div><h2 className="font-bold text-slate-900">Learning Progress Trend</h2><p className="text-sm text-slate-500">Accuracy across your last {learningTrend.length} attempted papers.</p></div>
+                    {learningTrend.length >= 2 && <span className={`text-sm font-semibold ${learningTrend[learningTrend.length - 1].accuracy >= learningTrend[0].accuracy ? "text-emerald-700" : "text-amber-700"}`}>{learningTrend[learningTrend.length - 1].accuracy >= learningTrend[0].accuracy ? "Improving vs first test" : "Needs attention vs first test"}</span>}
+                  </div>
+                  {learningTrend.length ? <div className="mt-4 grid grid-cols-5 items-end gap-2">{learningTrend.map((point) => <div key={point.id} className="flex min-w-0 flex-col items-center gap-2"><span className="text-xs font-bold text-slate-700">{point.accuracy}%</span><div className="flex h-28 w-full items-end rounded-md bg-slate-50 px-1"><div className={`w-full rounded-t-md ${point.accuracy >= 70 ? "bg-emerald-500" : point.accuracy >= 40 ? "bg-amber-500" : "bg-red-500"}`} style={{ height: `${Math.max(5, point.accuracy)}%` }} /></div><span className="w-full truncate text-center text-[10px] text-slate-500" title={`${point.label} · ${point.subject}`}>{point.label}</span></div>)}</div> : <p className="mt-3 text-sm text-slate-500">Attempt a paper to start building your learning trend.</p>}
+                  <p className="mt-3 text-xs text-slate-400">Trend reflects recorded paper accuracy; it does not by itself prove conceptual mastery.</p>
+                </section>
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <section className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
                     <div className="flex items-center gap-2 text-blue-900"><Lightbulb size={19} /><h2 className="font-bold">Recommended Next Action</h2></div>
-                    {recommendedChapter ? <>
-                      <p className="mt-2 text-sm text-blue-950">Start with <strong>{recommendedChapter.name}</strong> in <strong>{recommendedChapter.subjectName}</strong>. It currently has your lowest chapter accuracy ({recommendedChapter.accuracy}%).</p>
-                      <button onClick={() => { setSelectedSubject(recommendedChapter.subjectName); setSelectedChapter(recommendedChapter.name); }} className="mt-3 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">Review this chapter</button>
-                    </> : <p className="mt-2 text-sm text-blue-900">Attempt a paper to receive a chapter-specific recommendation.</p>}
+                    <p className="mt-2 text-xs text-blue-800">Personalized next steps based on available test and R3 progress data.</p>
+                    {recommendedChapter ? <div className="mt-3 rounded-lg border border-blue-100 bg-white/80 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Priority 1 · Practice</p>
+                      <p className="mt-1 text-sm text-blue-950">Review <strong>{recommendedChapter.name}</strong> in <strong>{recommendedChapter.subjectName}</strong> (current accuracy: {recommendedChapter.accuracy}%).</p>
+                      <button onClick={() => { setSelectedSubject(recommendedChapter.subjectName); setSelectedChapter(recommendedChapter.name); }} className="mt-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">Review chapter</button>
+                    </div> : <p className="mt-2 text-sm text-blue-900">Attempt a paper to unlock performance-based recommendations.</p>}
+                    {r3PendingPaper && <div className="mt-2 rounded-lg border border-violet-100 bg-violet-50 p-3"><p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Priority 2 · R3 learning</p><p className="mt-1 text-sm text-violet-950">Continue verification of pending first-level Primary Factors.</p><button onClick={() => openPaper(r3PendingPaper, true)} className="mt-2 rounded-lg bg-violet-700 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-800">Continue R3 learning</button></div>}
+                    {!r3PendingPaper && latestPaper && <div className="mt-2 rounded-lg border border-slate-200 bg-white/80 p-3"><p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Next step · Reassess</p><p className="mt-1 text-sm text-slate-800">Revisit your latest paper to strengthen retention and check understanding.</p><button onClick={() => openPaper(latestPaper, true)} className="mt-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Open latest learning</button></div>}
                   </section>
                   <section className="rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex items-center gap-2"><CalendarDays size={19} className="text-blue-700" /><h2 className="font-bold text-slate-900">Recent Learning Timeline</h2></div>
@@ -365,6 +402,7 @@ const Dashboard = () => {
                       </div>
                       <div className="mt-2"><ProgressBar value={subject.accuracy} color={subject.accuracy >= 70 ? "bg-emerald-500" : subject.accuracy >= 40 ? "bg-amber-500" : "bg-red-500"} /></div>
                       <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500"><span>{subject.attempted} attempted</span><span>{subject.wrong} incorrect</span></div>
+                      <div className="mt-3"><p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Recent subject trend</p><div className="flex h-7 items-end gap-1">{[...subject.papers].filter((paper: PaperRecord) => getPaperMetrics(paper).attempted > 0).sort((a: PaperRecord, b: PaperRecord) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()).slice(-5).map((paper: PaperRecord, index: number) => { const accuracy = getPaperMetrics(paper).accuracy; return <div key={paper._id || index} title={`${accuracy}% accuracy`} className={`min-w-2 flex-1 rounded-t ${accuracy >= 70 ? "bg-emerald-500" : accuracy >= 40 ? "bg-amber-500" : "bg-red-500"}`} style={{ height: `${Math.max(12, accuracy)}%` }} />; })}</div></div>
                     </button>
                   ))}
                   {filteredSubjects.length === 0 && <p className="col-span-full rounded-lg bg-white p-6 text-center text-sm text-slate-500">No matching subject found.</p>}
@@ -412,7 +450,7 @@ const Dashboard = () => {
                   </div>
                   <div className="mt-4 rounded-lg border border-slate-200 p-4">
                     <div className="flex items-center gap-2"><Brain size={18} className="text-violet-700"/><h3 className="font-semibold text-slate-900">Topic-wise Weakness Analysis</h3></div>
-                    {topicInsights.length ? <div className="mt-3 space-y-3">{topicInsights.map((topic) => <div key={topic.name}><div className="flex items-center justify-between gap-3 text-sm"><span className="font-medium text-slate-800">{topic.name}</span><span className={topic.accuracy < 40 ? "font-bold text-red-600" : topic.accuracy < 70 ? "font-bold text-amber-600" : "font-bold text-emerald-600"}>{topic.accuracy}% · {topic.wrong} wrong</span></div><div className="mt-1"><ProgressBar value={topic.accuracy} color={topic.accuracy >= 70 ? "bg-emerald-500" : topic.accuracy >= 40 ? "bg-amber-500" : "bg-red-500"}/></div></div>)}</div> : <p className="mt-2 text-sm text-slate-500">Question records in this paper history do not currently provide topic/concept tags. Topic-wise analysis will appear when that metadata is available; no topics are being guessed.</p>}
+                    {topicInsights.length ? <div className="mt-3 space-y-3">{topicInsights.map((topic) => <div key={topic.name}><div className="flex items-center justify-between gap-3 text-sm"><span className="font-medium text-slate-800">{topic.name}<span className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-semibold ${!topic.attempted ? "bg-slate-100 text-slate-600" : topic.accuracy >= 70 ? "bg-emerald-50 text-emerald-700" : topic.accuracy >= 40 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"}`}>{topic.mastery}</span></span><span className={topic.accuracy < 40 ? "font-bold text-red-600" : topic.accuracy < 70 ? "font-bold text-amber-600" : "font-bold text-emerald-600"}>{topic.accuracy}% · {topic.wrong} wrong</span></div><div className="mt-1"><ProgressBar value={topic.accuracy} color={!topic.attempted ? "bg-slate-300" : topic.accuracy >= 70 ? "bg-emerald-500" : topic.accuracy >= 40 ? "bg-amber-500" : "bg-red-500"}/></div></div>)}</div> : <p className="mt-2 text-sm text-slate-500">Question records in this paper history do not currently provide topic/concept tags. Topic-wise analysis will appear when that metadata is available; no topics are being guessed.</p>}
                   </div>
                   <div className="mt-4 rounded-lg border border-violet-100 bg-violet-50/50 p-4">
                     <div className="flex items-center gap-2"><CheckCircle2 size={18} className="text-violet-700"/><h3 className="font-semibold text-violet-950">R3 Learning Gap Progress</h3></div>
