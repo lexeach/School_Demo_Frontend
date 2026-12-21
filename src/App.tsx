@@ -28,7 +28,6 @@ import ThankYouPage from "./Pages/Answer/thankyou";
 import LogOut from "./Pages/Auth/LogOut";
 import AnswerByStudent from "./Pages/Answer/answerByStudent";
 import LearningView from "./Pages/Paper/LearningView";
-import LearningCycle from "./Pages/LearningCycle";
 
 const router = createHashRouter([
   {
@@ -41,10 +40,6 @@ const router = createHashRouter([
           {
             path: "/",
             element: <Dashboard />,
-          },
-          {
-            path: "learning-cycle",
-            element: <LearningCycle />,
           },
           {
             path: "papers",
